@@ -444,6 +444,121 @@ class Xophz_Compass_Bugnet_CPT {
 				return is_user_logged_in();
 			},
 		) );
+
+		register_rest_route( 'bugnet/v1', '/dispatch/(?P<id>\d+)', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'handle_agent_dispatch' ),
+			'permission_callback' => function () {
+				return current_user_can( 'manage_options' );
+			},
+		) );
+	}
+
+	/**
+	 * Resolve a BugNet plugin slug to its target GitHub repository.
+	 */
+	private function resolve_agent_repo( string $plugin ): string {
+		$slug = strtolower( trim( $plugin ) );
+		$map  = array(
+			'youmeos'       => 'YouMeOS/youmeos',
+			'moving-castle' => 'HalloftheGods/xophz-compass-moving-castle',
+			'bazaar'        => 'HalloftheGods/xophz-compass-bazaar',
+			'bomb-bag'      => 'HalloftheGods/xophz-compass-bomb-bag',
+			'bugnet'        => 'HalloftheGods/xophz-compass-bugnet',
+			'hookshot'      => 'HalloftheGods/xophz-compass-hookshot',
+			'silver-arrow'  => 'HalloftheGods/xophz-compass-silver-arrow',
+		);
+
+		foreach ( $map as $key => $repo ) {
+			if ( false !== strpos( $slug, $key ) ) {
+				return $repo;
+			}
+		}
+
+		return 'HalloftheGods/elysium';
+	}
+
+	/**
+	 * Dispatch a BugNet ticket to GitHub Actions via repository_dispatch (`bugnet-agent-task`).
+	 */
+	public function handle_agent_dispatch( WP_REST_Request $request ) {
+		$post_id = (int) $request->get_param( 'id' );
+		$post    = get_post( $post_id );
+
+		if ( ! $post || 'compass_bug' !== $post->post_type ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => 'Bug ticket not found.',
+			), 404 );
+		}
+
+		$token = Xophz_Compass_Bugnet_GitHub_Token::get();
+		if ( '' === $token ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => 'GitHub token is not configured in Settings > Connectors.',
+			), 400 );
+		}
+
+		$plugin = (string) get_post_meta( $post_id, '_bug_plugin', true );
+		$params = $request->get_json_params();
+		$repo   = is_array( $params ) && ! empty( $params['repo'] )
+			? sanitize_text_field( (string) $params['repo'] )
+			: $this->resolve_agent_repo( $plugin );
+
+		$payload = array(
+			'event_type'     => 'bugnet-agent-task',
+			'client_payload' => array(
+				'bug_id'      => $post_id,
+				'title'       => $post->post_title,
+				'description' => wp_strip_all_tags( $post->post_content ),
+				'plugin'      => $plugin,
+				'priority'    => (string) get_post_meta( $post_id, '_bug_priority', true ),
+				'bug_type'    => (string) get_post_meta( $post_id, '_bug_type', true ),
+				'url'         => (string) get_post_meta( $post_id, '_bug_url', true ),
+				'site_url'    => home_url(),
+			),
+		);
+
+		$response = wp_remote_post(
+			"https://api.github.com/repos/{$repo}/dispatches",
+			array(
+				'timeout' => 15,
+				'headers' => array(
+					'Accept'        => 'application/vnd.github+json',
+					'Authorization' => 'Bearer ' . $token,
+					'User-Agent'    => 'XophzCompass-BugNet/1.0',
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => $response->get_error_message(),
+			), 502 );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( ! in_array( $code, array( 200, 201, 204 ), true ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => "GitHub dispatch failed (HTTP {$code}).",
+			), 502 );
+		}
+
+		$dispatched_at = gmdate( 'c' );
+		update_post_meta( $post_id, '_bug_status', 'in-progress' );
+		update_post_meta( $post_id, '_bug_agent_repo', $repo );
+		update_post_meta( $post_id, '_bug_agent_dispatched_at', $dispatched_at );
+
+		return new WP_REST_Response( array(
+			'success'       => true,
+			'repo'          => $repo,
+			'dispatched_at' => $dispatched_at,
+		), 200 );
 	}
 
 	/**
