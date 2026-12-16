@@ -230,7 +230,21 @@ class Xophz_Compass_Bugnet_CPT {
 	 * This makes custom meta available directly in the JSON response
 	 */
 	public function register_rest_fields() {
-		$fields = array( 'bug_status', 'bug_priority', 'bug_environment', 'bug_url', 'bug_plugin', 'bug_emoji', 'bug_type', 'bug_species_name' );
+		$fields = array(
+			'bug_status',
+			'bug_priority',
+			'bug_environment',
+			'bug_url',
+			'bug_plugin',
+			'bug_emoji',
+			'bug_type',
+			'bug_species_name',
+			'bug_fingerprint',
+			'bug_occurrences',
+			'bug_first_seen',
+			'bug_last_seen',
+			'bug_occurrence_log',
+		);
 
 		foreach ( $fields as $field ) {
 			register_rest_field(
@@ -246,7 +260,18 @@ class Xophz_Compass_Bugnet_CPT {
 	}
 
 	public function get_rest_meta_value( $object, $field_name, $request ) {
-		return get_post_meta( $object['id'], $field_name, true );
+		$post_id = (int) $object['id'];
+		if ( 'bug_occurrences' === $field_name ) {
+			return max( 1, (int) get_post_meta( $post_id, 'bug_occurrences', true ) );
+		}
+		if ( 'bug_occurrence_log' === $field_name ) {
+			return Xophz_Compass_Bugnet_Deduplicator::read_occurrence_log( $post_id );
+		}
+		if ( 'bug_first_seen' === $field_name || 'bug_last_seen' === $field_name ) {
+			$stored = (string) get_post_meta( $post_id, $field_name, true );
+			return '' !== $stored ? $stored : (string) ( get_post_time( 'c', true, $post_id ) ?: '' );
+		}
+		return get_post_meta( $post_id, $field_name, true );
 	}
 
 	public function update_rest_meta_value( $value, $object, $field_name ) {
@@ -330,12 +355,19 @@ class Xophz_Compass_Bugnet_CPT {
 
 		$bug_status  = get_post_meta( $post_id, 'bug_status', true ) ?: 'new';
 
+		$occurrences = max( 1, (int) get_post_meta( $post_id, 'bug_occurrences', true ) );
+		$first_seen  = (string) ( get_post_meta( $post_id, 'bug_first_seen', true ) ?: get_post_time( 'c', true, $post_id ) );
+		$last_seen   = (string) ( get_post_meta( $post_id, 'bug_last_seen', true ) ?: $first_seen );
+
 		$body = $post->post_content . "\n\n" .
 				"**Species:** " . $bug_emoji . " " . $bug_name . "\n" .
 				"**Priority:** " . esc_html( $priority ) . "\n" .
 				"**Environment:** " . esc_html( $environment ) . "\n" .
 				"**URL/Route:** " . esc_url( $url ) . "\n" .
 				"**Plugin:** " . esc_html( $plugin ) . "\n" .
+				"**Occurrences:** " . $occurrences . "\n" .
+				"**First Seen:** " . esc_html( $first_seen ) . "\n" .
+				"**Last Seen:** " . esc_html( $last_seen ) . "\n" .
 				"**Reporter:** " . esc_html( get_the_author_meta( 'display_name', $post->post_author ) );
 
 		$labels = array( 'bug', 'priority: ' . $priority );

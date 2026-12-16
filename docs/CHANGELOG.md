@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2026-12-15]
 
 ### Added
+- Added `Xophz_Compass_Bugnet_Deduplicator` (`includes/class-xophz-compass-bugnet-deduplicator.php`) to deduplicate incoming `POST /wp/v2/compass_bug` errors by normalized SHA-256 fingerprint, logging repeat hits under the existing ticket (`bug_occurrences`, `bug_first_seen`, `bug_last_seen`, `bug_occurrence_log`), reopening resolved tickets on recurrence, and throttling GitHub issue sync updates.
+- Added `POST /bugnet/v1/deduplicate` (`manage_options`) to merge existing duplicate `compass_bug` posts into canonical tickets and move redundant copies to Trash.
+- Exposed `bug_fingerprint`, `bug_occurrences`, `bug_first_seen`, `bug_last_seen`, and `bug_occurrence_log` via `register_rest_fields()` and included occurrence timestamps in GitHub issue payloads in `includes/class-xophz-compass-bugnet-cpt.php`.
 - Added `GET /bugnet/v1/settings` and `POST /bugnet/v1/settings` REST endpoints (`manage_options`) in `includes/class-xophz-compass-bugnet-cpt.php` to read and save `xophz_compass_bugnet_github_owner` and `xophz_compass_bugnet_github_repo`, expose token configuration status (`token_configured` boolean only), and provide the webhook and Connectors URLs.
 - Extended `POST /bugnet/v1/test-github` to accept optional `owner` and `repo` request parameters with slug validation so the COMPASS Admin settings page can test unsaved values while preserving backward-compatible bodyless `POST` calls from WP Admin.
 

@@ -140,6 +140,11 @@ class Xophz_Compass_Bugnet extends Xophz_Compass_Plugin_Base {
 		 */
 		require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bugnet-github-token.php';
 
+		/**
+		 * Server-side error deduplication and occurrence tracking.
+		 */
+		require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bugnet-deduplicator.php';
+
 
 	}
 
@@ -183,6 +188,12 @@ class Xophz_Compass_Bugnet extends Xophz_Compass_Plugin_Base {
 		$this->loader->add_action( 'rest_api_init', $plugin_cpt, 'register_rest_fields' );
 		$this->loader->add_action( 'rest_api_init', $plugin_cpt, 'register_webhook_route' );
 		$this->loader->add_filter( 'use_block_editor_for_post_type', $plugin_cpt, 'disable_gutenberg', 10, 2 );
+
+		// Deduplication & Occurrence Tracking Hooks
+		$plugin_dedup = new Xophz_Compass_Bugnet_Deduplicator( $plugin_cpt );
+		$this->loader->add_filter( 'rest_request_before_callbacks', $plugin_dedup, 'intercept_duplicate_rest_create', 10, 3 );
+		$this->loader->add_action( 'rest_after_insert_compass_bug', $plugin_dedup, 'initialize_new_bug_tracking', 5, 3 );
+		$this->loader->add_action( 'rest_api_init', $plugin_dedup, 'register_routes' );
 
 		// GitHub Sync Hooks
 		$this->loader->add_action( 'save_post_compass_bug', $plugin_cpt, 'sync_to_github_admin', 20, 3 );
