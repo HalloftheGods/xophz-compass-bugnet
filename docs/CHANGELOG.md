@@ -5,6 +5,16 @@ All notable changes to Xophz Bug-Catching Net are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-16]
+
+### Added
+- Defaulted Bug Net GitHub repository owner and default repo to `HalloftheGods` / `elysium` in `Xophz_Compass_Bugnet_CPT` (`get_configured_owner()`, `get_configured_repo()`) and exposed `default_owner`, `default_repo`, and `using_defaults` on `GET /bugnet/v1/settings`.
+- Added canonical plugin-to-repo routing (`resolve_plugin_repo_target()` and `resolve_sync_target()`) and `bug_github_repo` sticky issue meta so short COMPASS route slugs (`compass`, `bazaar`, `bugnet`, etc.) resolve to their real GitHub repositories (`HalloftheGods/xophz-compass-*`) while unrecognized slugs fall back to the default repository.
+
+### Fixed
+- Added canonical fallback constants (`compass_github_token`, `GITHUB_TOKEN`) in `Xophz_Compass_Bugnet_GitHub_Token::get()` and `migrate_legacy_token()` so GitHub token resolution succeeds even when `wp_get_connector` is unavailable.
+- Returned descriptive GitHub API error messages (repository slug + HTTP message) from `do_github_sync()` instead of opaque HTTP 500 strings, and aligned comment sync and agent dispatch with `resolve_sync_target()`.
+
 ## [2026-12-15]
 
 ### Added

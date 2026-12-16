@@ -23,6 +23,11 @@ class Xophz_Compass_Bugnet_GitHub_Token {
 	/** The option the pre-Connectors settings page stored an encrypted token in. */
 	const LEGACY_OPTION = 'xophz_compass_bugnet_github_token';
 
+	/** Canonical Connectors API names used as fallbacks when core registry helpers are unavailable. */
+	const DEFAULT_SETTING_NAME  = 'compass_github_token';
+	const DEFAULT_CONSTANT_NAME = 'GITHUB_TOKEN';
+	const DEFAULT_ENV_VAR_NAME  = 'GITHUB_TOKEN';
+
 	/**
 	 * Register the connector on `wp_connectors_init`, unless another plugin already has.
 	 * The names match Hookshot's registration so either plugin can be the one that wins.
@@ -41,9 +46,9 @@ class Xophz_Compass_Bugnet_GitHub_Token {
 				'type'           => 'api_key',
 				'authentication' => array(
 					'method'          => 'api_key',
-					'setting_name'    => 'compass_github_token',
-					'constant_name'   => 'GITHUB_TOKEN',
-					'env_var_name'    => 'GITHUB_TOKEN',
+					'setting_name'    => self::DEFAULT_SETTING_NAME,
+					'constant_name'   => self::DEFAULT_CONSTANT_NAME,
+					'env_var_name'    => self::DEFAULT_ENV_VAR_NAME,
 					'credentials_url' => 'https://github.com/settings/personal-access-tokens',
 				),
 			)
@@ -65,12 +70,12 @@ class Xophz_Compass_Bugnet_GitHub_Token {
 	}
 
 	/**
-	 * The token, or '' when the connector is unregistered or has no value.
+	 * The token, reading declared connector names and falling back to canonical defaults.
 	 */
 	public static function get(): string {
-		$env_name      = self::declared_name( 'env_var_name' );
-		$constant_name = self::declared_name( 'constant_name' );
-		$setting_name  = self::declared_name( 'setting_name' );
+		$env_name      = self::declared_name( 'env_var_name' ) ?: self::DEFAULT_ENV_VAR_NAME;
+		$constant_name = self::declared_name( 'constant_name' ) ?: self::DEFAULT_CONSTANT_NAME;
+		$setting_name  = self::declared_name( 'setting_name' ) ?: self::DEFAULT_SETTING_NAME;
 
 		$candidates = array(
 			'' !== $env_name ? getenv( $env_name ) : '',
@@ -109,8 +114,7 @@ class Xophz_Compass_Bugnet_GitHub_Token {
 			return;
 		}
 
-		// Keep the old value until the connector exists to receive it.
-		$setting_name = self::declared_name( 'setting_name' );
+		$setting_name = self::declared_name( 'setting_name' ) ?: self::DEFAULT_SETTING_NAME;
 		if ( '' === $setting_name ) {
 			return;
 		}

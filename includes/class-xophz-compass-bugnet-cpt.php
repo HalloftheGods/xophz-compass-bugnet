@@ -19,6 +19,9 @@
  */
 class Xophz_Compass_Bugnet_CPT {
 
+	const DEFAULT_GITHUB_OWNER = 'HalloftheGods';
+	const DEFAULT_GITHUB_REPO  = 'elysium';
+
 	/**
 	 * The name of the custom post type.
 	 *
@@ -27,6 +30,124 @@ class Xophz_Compass_Bugnet_CPT {
 	 * @var      string    $cpt_name    The name of the custom post type.
 	 */
 	private $cpt_name = 'compass_bug';
+
+	/**
+	 * Known short COMPASS plugin route slugs mapped to HalloftheGods/xophz-compass-<slug>.
+	 */
+	private const COMPASS_PLUGIN_SLUGS = array(
+		'alphabet-soup', 'bazaar', 'bomb-bag', 'bugnet', 'bulletin-board',
+		'card-vault', 'diego-lawfirm', 'enchanted-mirror', 'enchiridion',
+		'event-horizon', 'fresh-mints', 'gale-boomerang', 'gatekeeper',
+		'golden-keys', 'hookshot', 'lead-magnet', 'lit-lamp', 'magic-cloak',
+		'magic-formula', 'magic-wand', 'midnight-nerd', 'mirror-shield',
+		'moving-castle', 'pegasus-boots', 'phantom-zone', 'pixie-dust',
+		'polos', 'produce', 'quests', 'silver-arrow', 'thors-hammer',
+		'titans-mitt', 'treasure-map', 'treasure-trove', 'xp', 'yellow-links',
+	);
+
+	/**
+	 * Non-standard plugin slug to owner/repo overrides.
+	 */
+	private const PLUGIN_REPO_ALIASES = array(
+		'youmeos'                => array( 'owner' => 'YouMeOS', 'repo' => 'youmeos' ),
+		'compass'                => array( 'owner' => '', 'repo' => 'xophz-compass' ),
+		'xophz-compass'          => array( 'owner' => '', 'repo' => 'xophz-compass' ),
+		'elysium'                => array( 'owner' => '', 'repo' => 'elysium' ),
+		'kitchen-synk'           => array( 'owner' => '', 'repo' => 'xophz-kitchen-synk' ),
+		'xophz-kitchen-synk'     => array( 'owner' => '', 'repo' => 'xophz-kitchen-synk' ),
+		'nook-phone'             => array( 'owner' => '', 'repo' => 'xophz-nook-phone' ),
+		'xophz-nook-phone'       => array( 'owner' => '', 'repo' => 'xophz-nook-phone' ),
+		'water-me'               => array( 'owner' => '', 'repo' => 'xophz-water-me' ),
+		'xophz-water-me'         => array( 'owner' => '', 'repo' => 'xophz-water-me' ),
+		'thoth-reader'           => array( 'owner' => '', 'repo' => 'xophz-thoth-reader-wp' ),
+		'xophz-thoth-reader-wp'  => array( 'owner' => '', 'repo' => 'xophz-thoth-reader-wp' ),
+		'dodo-air'               => array( 'owner' => 'SuperNerdBros', 'repo' => 'super-nerd-bros-dodo-air' ),
+		'super-nerd-bros-dodo-air' => array( 'owner' => 'SuperNerdBros', 'repo' => 'super-nerd-bros-dodo-air' ),
+	);
+
+	/**
+	 * Return configured GitHub owner, falling back to DEFAULT_GITHUB_OWNER.
+	 */
+	public function get_configured_owner(): string {
+		$stored = trim( (string) get_option( 'xophz_compass_bugnet_github_owner', '' ) );
+		return '' !== $stored ? $stored : self::DEFAULT_GITHUB_OWNER;
+	}
+
+	/**
+	 * Return configured default GitHub repository, falling back to DEFAULT_GITHUB_REPO.
+	 */
+	public function get_configured_repo(): string {
+		$stored = trim( (string) get_option( 'xophz_compass_bugnet_github_repo', '' ) );
+		return '' !== $stored ? $stored : self::DEFAULT_GITHUB_REPO;
+	}
+
+	/**
+	 * Resolve a Bug Net plugin identifier or hash route slug to a canonical owner/repo pair.
+	 *
+	 * @return array{owner: string, repo: string}
+	 */
+	public static function resolve_plugin_repo_target( string $plugin, string $default_owner, string $default_repo ): array {
+		$slug = strtolower( trim( $plugin ) );
+		$ignored_slugs = array( 'unknown', 'n/a', 'none', 'general', 'root', 'home', 'welcome', 'dashboard', 'settings' );
+		if ( '' === $slug || in_array( $slug, $ignored_slugs, true ) ) {
+			return array( 'owner' => $default_owner, 'repo' => $default_repo );
+		}
+
+		if ( false !== strpos( $plugin, '/' ) ) {
+			$parts = explode( '/', trim( $plugin ), 2 );
+			$explicit_owner = trim( $parts[0] );
+			$explicit_repo  = trim( $parts[1] );
+			$is_valid_explicit = '' !== $explicit_owner
+				&& '' !== $explicit_repo
+				&& 1 === preg_match( '/^[A-Za-z0-9_.-]+$/', $explicit_owner )
+				&& 1 === preg_match( '/^[A-Za-z0-9_.-]+$/', $explicit_repo );
+			if ( $is_valid_explicit ) {
+				return array( 'owner' => $explicit_owner, 'repo' => $explicit_repo );
+			}
+		}
+
+		if ( isset( self::PLUGIN_REPO_ALIASES[ $slug ] ) ) {
+			$alias = self::PLUGIN_REPO_ALIASES[ $slug ];
+			return array(
+				'owner' => '' !== $alias['owner'] ? $alias['owner'] : $default_owner,
+				'repo'  => $alias['repo'],
+			);
+		}
+
+		if ( in_array( $slug, self::COMPASS_PLUGIN_SLUGS, true ) ) {
+			return array( 'owner' => $default_owner, 'repo' => 'xophz-compass-' . $slug );
+		}
+
+		if ( 0 === strpos( $slug, 'xophz-compass-' ) && 1 === preg_match( '/^[A-Za-z0-9_.-]+$/', $slug ) ) {
+			return array( 'owner' => $default_owner, 'repo' => $slug );
+		}
+
+		return array( 'owner' => $default_owner, 'repo' => $default_repo );
+	}
+
+	/**
+	 * Resolve the canonical GitHub target for an issue or comment sync operation.
+	 *
+	 * @return array{owner: string, repo: string}
+	 */
+	private function resolve_sync_target( int $post_id ): array {
+		$stored_repo = trim( (string) get_post_meta( $post_id, 'bug_github_repo', true ) );
+		$github_id   = get_post_meta( $post_id, 'bug_github_issue_id', true );
+		if ( '' !== $stored_repo && ! empty( $github_id ) && false !== strpos( $stored_repo, '/' ) ) {
+			return self::resolve_plugin_repo_target(
+				$stored_repo,
+				$this->get_configured_owner(),
+				$this->get_configured_repo()
+			);
+		}
+
+		$plugin_slug = (string) ( get_post_meta( $post_id, 'bug_plugin', true ) ?: get_post_meta( $post_id, '_bug_plugin', true ) );
+		return self::resolve_plugin_repo_target(
+			$plugin_slug,
+			$this->get_configured_owner(),
+			$this->get_configured_repo()
+		);
+	}
 
 	/**
 	 * Initialize the class and set its properties.
@@ -309,15 +430,23 @@ class Xophz_Compass_Bugnet_CPT {
 		$github_id = get_post_meta( $post_id, 'bug_github_issue_id', true );
 		$is_update = ! empty( $github_id );
 
-		$owner = get_option( 'xophz_compass_bugnet_github_owner' );
-		$global_repo  = get_option( 'xophz_compass_bugnet_github_repo' );
-		$token = Xophz_Compass_Bugnet_GitHub_Token::get();
-
+		$global_repo = $this->get_configured_repo();
+		$target      = $this->resolve_sync_target( (int) $post_id );
+		$owner       = $target['owner'];
+		$repo        = $target['repo'];
+		$token       = Xophz_Compass_Bugnet_GitHub_Token::get();
 		$plugin_repo = get_post_meta( $post_id, 'bug_plugin', true );
-		$repo = ! empty( $plugin_repo ) ? $plugin_repo : $global_repo;
 
-		if ( empty( $owner ) || empty( $repo ) || empty( $token ) ) {
-			return new WP_Error( 'not_configured', 'GitHub sync is not configured (missing owner, repo, or token).', array( 'status' => 400 ) );
+		if ( '' === $token ) {
+			return new WP_Error(
+				'missing_github_token',
+				'GitHub token is not configured. Add the github_token connector in COMPASS Connectors or Settings > Connectors.',
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( empty( $owner ) || empty( $repo ) ) {
+			return new WP_Error( 'not_configured', 'GitHub sync repository owner or name is missing.', array( 'status' => 400 ) );
 		}
 
 		$post = get_post( $post_id );
@@ -374,8 +503,8 @@ class Xophz_Compass_Bugnet_CPT {
 		if ( ! empty( $bug_name ) && $bug_name !== 'Unknown' ) {
 			$labels[] = $bug_emoji . ' ' . $bug_name;
 		}
-		if ( ! empty( $plugin_repo ) && $plugin_repo !== $global_repo ) {
-			$labels[] = 'plugin: ' . $plugin_repo;
+		if ( ! empty( $plugin_repo ) && 'unknown' !== strtolower( trim( (string) $plugin_repo ) ) && $plugin_repo !== $global_repo ) {
+			$labels[] = substr( 'plugin: ' . trim( (string) $plugin_repo ), 0, 50 );
 		}
 
 		$title = $post->post_title;
@@ -422,6 +551,7 @@ class Xophz_Compass_Bugnet_CPT {
 				update_post_meta( $post_id, 'bug_github_issue_id', $data->number );
 				update_post_meta( $post_id, 'bug_github_issue_url', $data->html_url );
 			}
+			update_post_meta( $post_id, 'bug_github_repo', "{$owner}/{$repo}" );
 			if ( isset( $data->title ) && $data->title !== $post->post_title ) {
 				global $wpdb;
 				$wpdb->update(
@@ -434,10 +564,13 @@ class Xophz_Compass_Bugnet_CPT {
 			}
 			return true;
 		} else {
-			$res_body = wp_remote_retrieve_body( $response );
-			$error_msg = "GitHub API Error: HTTP {$response_code}. Body: " . print_r( $res_body, true );
-			error_log( "GitHub Sync Failed for Post {$post_id}. Status: {$response_code}. Body: " . print_r( $res_body, true ) );
-			return new WP_Error( 'github_api_error', $error_msg, array( 'status' => 500 ) );
+			$res_body  = wp_remote_retrieve_body( $response );
+			$err_json  = json_decode( $res_body );
+			$gh_msg    = is_object( $err_json ) && ! empty( $err_json->message ) ? $err_json->message : 'Unexpected GitHub response';
+			$error_msg = "GitHub API ({$response_code}) for {$owner}/{$repo}: {$gh_msg}";
+			$http_code = ( $response_code >= 400 && $response_code < 500 ) ? 400 : 502;
+			error_log( "GitHub Sync Failed for Post {$post_id}. Status: {$response_code}. Repo: {$owner}/{$repo}. Body: " . print_r( $res_body, true ) );
+			return new WP_Error( 'github_api_error', $error_msg, array( 'status' => $http_code ) );
 		}
 		
 		return new WP_Error( 'unknown_error', 'Unknown error occurred during GitHub sync.', array( 'status' => 500 ) );
@@ -507,24 +640,12 @@ class Xophz_Compass_Bugnet_CPT {
 	 * Resolve a BugNet plugin slug to its target GitHub repository.
 	 */
 	private function resolve_agent_repo( string $plugin ): string {
-		$slug = strtolower( trim( $plugin ) );
-		$map  = array(
-			'youmeos'       => 'YouMeOS/youmeos',
-			'moving-castle' => 'HalloftheGods/xophz-compass-moving-castle',
-			'bazaar'        => 'HalloftheGods/xophz-compass-bazaar',
-			'bomb-bag'      => 'HalloftheGods/xophz-compass-bomb-bag',
-			'bugnet'        => 'HalloftheGods/xophz-compass-bugnet',
-			'hookshot'      => 'HalloftheGods/xophz-compass-hookshot',
-			'silver-arrow'  => 'HalloftheGods/xophz-compass-silver-arrow',
+		$target = self::resolve_plugin_repo_target(
+			$plugin,
+			$this->get_configured_owner(),
+			$this->get_configured_repo()
 		);
-
-		foreach ( $map as $key => $repo ) {
-			if ( false !== strpos( $slug, $key ) ) {
-				return $repo;
-			}
-		}
-
-		return 'HalloftheGods/elysium';
+		return $target['owner'] . '/' . $target['repo'];
 	}
 
 	/**
@@ -549,7 +670,7 @@ class Xophz_Compass_Bugnet_CPT {
 			), 400 );
 		}
 
-		$plugin = (string) get_post_meta( $post_id, '_bug_plugin', true );
+		$plugin = (string) ( get_post_meta( $post_id, 'bug_plugin', true ) ?: get_post_meta( $post_id, '_bug_plugin', true ) );
 		$params = $request->get_json_params();
 		$repo   = is_array( $params ) && ! empty( $params['repo'] )
 			? sanitize_text_field( (string) $params['repo'] )
@@ -562,9 +683,9 @@ class Xophz_Compass_Bugnet_CPT {
 				'title'       => $post->post_title,
 				'description' => wp_strip_all_tags( $post->post_content ),
 				'plugin'      => $plugin,
-				'priority'    => (string) get_post_meta( $post_id, '_bug_priority', true ),
-				'bug_type'    => (string) get_post_meta( $post_id, '_bug_type', true ),
-				'url'         => (string) get_post_meta( $post_id, '_bug_url', true ),
+				'priority'    => (string) ( get_post_meta( $post_id, 'bug_priority', true ) ?: get_post_meta( $post_id, '_bug_priority', true ) ),
+				'bug_type'    => (string) ( get_post_meta( $post_id, 'bug_type', true ) ?: get_post_meta( $post_id, '_bug_type', true ) ),
+				'url'         => (string) ( get_post_meta( $post_id, 'bug_url', true ) ?: get_post_meta( $post_id, '_bug_url', true ) ),
 				'site_url'    => home_url(),
 			),
 		);
@@ -653,9 +774,15 @@ class Xophz_Compass_Bugnet_CPT {
 	 * Build the REST response payload for Bug Net GitHub sync settings.
 	 */
 	private function build_settings_payload(): array {
+		$raw_owner = trim( (string) get_option( 'xophz_compass_bugnet_github_owner', '' ) );
+		$raw_repo  = trim( (string) get_option( 'xophz_compass_bugnet_github_repo', '' ) );
+
 		return array(
-			'owner'            => (string) get_option( 'xophz_compass_bugnet_github_owner', '' ),
-			'repo'             => (string) get_option( 'xophz_compass_bugnet_github_repo', '' ),
+			'owner'            => $this->get_configured_owner(),
+			'repo'             => $this->get_configured_repo(),
+			'default_owner'    => self::DEFAULT_GITHUB_OWNER,
+			'default_repo'     => self::DEFAULT_GITHUB_REPO,
+			'using_defaults'   => '' === $raw_owner && '' === $raw_repo,
 			'token_configured' => Xophz_Compass_Bugnet_GitHub_Token::is_configured(),
 			'webhook_url'      => rest_url( 'bugnet/v1/github-webhook' ),
 			'connectors_url'   => Xophz_Compass_Bugnet_GitHub_Token::connectors_url(),
@@ -727,8 +854,8 @@ class Xophz_Compass_Bugnet_CPT {
 			), 400 );
 		}
 
-		$owner = '' !== $owner_override ? $owner_override : trim( (string) get_option( 'xophz_compass_bugnet_github_owner', '' ) );
-		$repo  = '' !== $repo_override ? $repo_override : trim( (string) get_option( 'xophz_compass_bugnet_github_repo', '' ) );
+		$owner = '' !== $owner_override ? $owner_override : $this->get_configured_owner();
+		$repo  = '' !== $repo_override ? $repo_override : $this->get_configured_repo();
 		$token = Xophz_Compass_Bugnet_GitHub_Token::get();
 
 		if ( ! $owner || ! $repo || ! $token ) {
@@ -922,14 +1049,10 @@ class Xophz_Compass_Bugnet_CPT {
 			return;
 		}
 
-		$owner = get_option( 'xophz_compass_bugnet_github_owner' );
-		$repo  = get_option( 'xophz_compass_bugnet_github_repo' );
-		$plugin_repo = get_post_meta( $post_id, 'bug_plugin', true );
-		if ( ! empty( $plugin_repo ) ) {
-			$repo = $plugin_repo;
-		}
-
-		$token = Xophz_Compass_Bugnet_GitHub_Token::get();
+		$target = $this->resolve_sync_target( (int) $post_id );
+		$owner  = $target['owner'];
+		$repo   = $target['repo'];
+		$token  = Xophz_Compass_Bugnet_GitHub_Token::get();
 
 		$isMissingConfig = empty( $owner ) || empty( $repo ) || empty( $token );
 		if ( $isMissingConfig ) {
