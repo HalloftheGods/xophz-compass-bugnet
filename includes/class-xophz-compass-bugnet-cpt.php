@@ -568,7 +568,7 @@ class Xophz_Compass_Bugnet_CPT {
 			$err_json  = json_decode( $res_body );
 			$gh_msg    = is_object( $err_json ) && ! empty( $err_json->message ) ? $err_json->message : 'Unexpected GitHub response';
 			$error_msg = "GitHub API ({$response_code}) for {$owner}/{$repo}: {$gh_msg}";
-			$http_code = ( $response_code >= 400 && $response_code < 500 ) ? 400 : 502;
+			$http_code = ( $response_code >= 400 && $response_code < 500 ) ? 400 : 503;
 			error_log( "GitHub Sync Failed for Post {$post_id}. Status: {$response_code}. Repo: {$owner}/{$repo}. Body: " . print_r( $res_body, true ) );
 			return new WP_Error( 'github_api_error', $error_msg, array( 'status' => $http_code ) );
 		}
@@ -637,15 +637,38 @@ class Xophz_Compass_Bugnet_CPT {
 	}
 
 	/**
+	 * Return the repository hosting the central bugnet-agent-dispatch workflow.
+	 */
+	public function resolve_dispatch_repo(): string {
+		return $this->get_configured_owner() . '/' . $this->get_configured_repo();
+	}
+
+	/**
 	 * Resolve a BugNet plugin slug to its target GitHub repository.
 	 */
-	private function resolve_agent_repo( string $plugin ): string {
+	public function resolve_agent_repo( string $plugin ): string {
 		$target = self::resolve_plugin_repo_target(
 			$plugin,
 			$this->get_configured_owner(),
 			$this->get_configured_repo()
 		);
 		return $target['owner'] . '/' . $target['repo'];
+	}
+
+	/**
+	 * Build an actionable error message when GitHub rejects a repository_dispatch call.
+	 */
+	private function format_dispatch_error( string $dispatch_repo, int $code, string $gh_msg ): string {
+		if ( 401 === $code ) {
+			return "GitHub authentication failed for {$dispatch_repo} (HTTP 401: {$gh_msg}). Verify the github_token connector.";
+		}
+		if ( 403 === $code ) {
+			return "GitHub denied agent dispatch to {$dispatch_repo} (HTTP 403: {$gh_msg}). Fine-grained PATs require Contents: Read and write (classic PATs require repo scope) on {$dispatch_repo}.";
+		}
+		if ( 404 === $code ) {
+			return "GitHub repository {$dispatch_repo} not found or token lacks access (HTTP 404: {$gh_msg}).";
+		}
+		return "GitHub dispatch failed for {$dispatch_repo} (HTTP {$code}: {$gh_msg}).";
 	}
 
 	/**
@@ -670,11 +693,12 @@ class Xophz_Compass_Bugnet_CPT {
 			), 400 );
 		}
 
-		$plugin = (string) ( get_post_meta( $post_id, 'bug_plugin', true ) ?: get_post_meta( $post_id, '_bug_plugin', true ) );
-		$params = $request->get_json_params();
-		$repo   = is_array( $params ) && ! empty( $params['repo'] )
+		$plugin        = (string) ( get_post_meta( $post_id, 'bug_plugin', true ) ?: get_post_meta( $post_id, '_bug_plugin', true ) );
+		$params        = $request->get_json_params();
+		$dispatch_repo = is_array( $params ) && ! empty( $params['repo'] )
 			? sanitize_text_field( (string) $params['repo'] )
-			: $this->resolve_agent_repo( $plugin );
+			: $this->resolve_dispatch_repo();
+		$target_repo   = $this->resolve_agent_repo( $plugin );
 
 		$payload = array(
 			'event_type'     => 'bugnet-agent-task',
@@ -683,6 +707,8 @@ class Xophz_Compass_Bugnet_CPT {
 				'title'       => $post->post_title,
 				'description' => wp_strip_all_tags( $post->post_content ),
 				'plugin'      => $plugin,
+				'target_repo' => $target_repo,
+				'occurrences' => max( 1, (int) get_post_meta( $post_id, 'bug_occurrences', true ) ),
 				'priority'    => (string) ( get_post_meta( $post_id, 'bug_priority', true ) ?: get_post_meta( $post_id, '_bug_priority', true ) ),
 				'bug_type'    => (string) ( get_post_meta( $post_id, 'bug_type', true ) ?: get_post_meta( $post_id, '_bug_type', true ) ),
 				'url'         => (string) ( get_post_meta( $post_id, 'bug_url', true ) ?: get_post_meta( $post_id, '_bug_url', true ) ),
@@ -691,7 +717,7 @@ class Xophz_Compass_Bugnet_CPT {
 		);
 
 		$response = wp_remote_post(
-			"https://api.github.com/repos/{$repo}/dispatches",
+			"https://api.github.com/repos/{$dispatch_repo}/dispatches",
 			array(
 				'timeout' => 15,
 				'headers' => array(
@@ -707,26 +733,34 @@ class Xophz_Compass_Bugnet_CPT {
 		if ( is_wp_error( $response ) ) {
 			return new WP_REST_Response( array(
 				'success' => false,
-				'message' => $response->get_error_message(),
-			), 502 );
+				'message' => 'GitHub request failed: ' . $response->get_error_message(),
+			), 503 );
 		}
 
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		if ( ! in_array( $code, array( 200, 201, 204 ), true ) ) {
+			$gh_body = wp_remote_retrieve_body( $response );
+			$gh_json = json_decode( $gh_body );
+			$gh_msg  = is_object( $gh_json ) && ! empty( $gh_json->message ) ? (string) $gh_json->message : 'Unexpected GitHub response';
+			error_log( "BugNet agent dispatch failed for Post {$post_id}. Repo: {$dispatch_repo}. Status: {$code}. Body: " . print_r( $gh_body, true ) );
+
 			return new WP_REST_Response( array(
-				'success' => false,
-				'message' => "GitHub dispatch failed (HTTP {$code}).",
-			), 502 );
+				'success'       => false,
+				'message'       => $this->format_dispatch_error( $dispatch_repo, $code, $gh_msg ),
+				'repo'          => $dispatch_repo,
+				'github_status' => $code,
+			), 422 );
 		}
 
 		$dispatched_at = gmdate( 'c' );
-		update_post_meta( $post_id, '_bug_status', 'in-progress' );
-		update_post_meta( $post_id, '_bug_agent_repo', $repo );
+		update_post_meta( $post_id, 'bug_status', 'in-progress' );
+		update_post_meta( $post_id, '_bug_agent_repo', $dispatch_repo );
 		update_post_meta( $post_id, '_bug_agent_dispatched_at', $dispatched_at );
 
 		return new WP_REST_Response( array(
 			'success'       => true,
-			'repo'          => $repo,
+			'repo'          => $dispatch_repo,
+			'target_repo'   => $target_repo,
 			'dispatched_at' => $dispatched_at,
 		), 200 );
 	}
