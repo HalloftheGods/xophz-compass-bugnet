@@ -429,6 +429,23 @@ class Xophz_Compass_Bugnet_CPT {
 			},
 		) );
 
+		register_rest_route( 'bugnet/v1', '/settings', array(
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'handle_get_settings' ),
+				'permission_callback' => function () {
+					return current_user_can( 'manage_options' );
+				},
+			),
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'handle_save_settings' ),
+				'permission_callback' => function () {
+					return current_user_can( 'manage_options' );
+				},
+			),
+		) );
+
 		register_rest_route( 'bugnet/v1', '/test-github', array(
 			'methods'             => 'POST',
 			'callback'            => array( $this, 'handle_test_github' ),
@@ -584,11 +601,102 @@ class Xophz_Compass_Bugnet_CPT {
 	}
 
 	/**
+	 * Validate and normalize a GitHub owner or repository slug.
+	 *
+	 * @param mixed $value Raw slug input.
+	 * @return string|WP_Error
+	 */
+	private function sanitize_github_slug( $value ) {
+		$clean = trim( sanitize_text_field( (string) $value ) );
+		if ( '' !== $clean && ! preg_match( '/^[A-Za-z0-9_.-]+$/', $clean ) ) {
+			return new WP_Error(
+				'invalid_github_slug',
+				'GitHub owner and repository names may only contain letters, numbers, hyphens, underscores, and periods.'
+			);
+		}
+		return $clean;
+	}
+
+	/**
+	 * Build the REST response payload for Bug Net GitHub sync settings.
+	 */
+	private function build_settings_payload(): array {
+		return array(
+			'owner'            => (string) get_option( 'xophz_compass_bugnet_github_owner', '' ),
+			'repo'             => (string) get_option( 'xophz_compass_bugnet_github_repo', '' ),
+			'token_configured' => Xophz_Compass_Bugnet_GitHub_Token::is_configured(),
+			'webhook_url'      => rest_url( 'bugnet/v1/github-webhook' ),
+			'connectors_url'   => Xophz_Compass_Bugnet_GitHub_Token::connectors_url(),
+		);
+	}
+
+	/**
+	 * Return Bug Net GitHub sync settings (never returns the raw token).
+	 */
+	public function handle_get_settings( WP_REST_Request $request ) {
+		return new WP_REST_Response( $this->build_settings_payload(), 200 );
+	}
+
+	/**
+	 * Persist Bug Net GitHub repository owner and default repository name.
+	 */
+	public function handle_save_settings( WP_REST_Request $request ) {
+		$owner = $this->sanitize_github_slug( $request->get_param( 'owner' ) );
+		if ( is_wp_error( $owner ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => $owner->get_error_message(),
+			), 400 );
+		}
+
+		$repo = $this->sanitize_github_slug( $request->get_param( 'repo' ) );
+		if ( is_wp_error( $repo ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => $repo->get_error_message(),
+			), 400 );
+		}
+
+		update_option( 'xophz_compass_bugnet_github_owner', $owner );
+		update_option( 'xophz_compass_bugnet_github_repo', $repo );
+
+		return new WP_REST_Response(
+			array_merge(
+				array(
+					'success' => true,
+					'message' => 'GitHub sync settings saved.',
+				),
+				$this->build_settings_payload()
+			),
+			200
+		);
+	}
+
+	/**
 	 * Handle GitHub Connection Test
 	 */
 	public function handle_test_github( WP_REST_Request $request ) {
-		$owner = get_option( 'xophz_compass_bugnet_github_owner' );
-		$repo = get_option( 'xophz_compass_bugnet_github_repo' );
+		$raw_owner = $request->get_param( 'owner' );
+		$raw_repo  = $request->get_param( 'repo' );
+
+		$owner_override = null !== $raw_owner ? $this->sanitize_github_slug( $raw_owner ) : '';
+		if ( is_wp_error( $owner_override ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => $owner_override->get_error_message(),
+			), 400 );
+		}
+
+		$repo_override = null !== $raw_repo ? $this->sanitize_github_slug( $raw_repo ) : '';
+		if ( is_wp_error( $repo_override ) ) {
+			return new WP_REST_Response( array(
+				'success' => false,
+				'message' => $repo_override->get_error_message(),
+			), 400 );
+		}
+
+		$owner = '' !== $owner_override ? $owner_override : trim( (string) get_option( 'xophz_compass_bugnet_github_owner', '' ) );
+		$repo  = '' !== $repo_override ? $repo_override : trim( (string) get_option( 'xophz_compass_bugnet_github_repo', '' ) );
 		$token = Xophz_Compass_Bugnet_GitHub_Token::get();
 
 		if ( ! $owner || ! $repo || ! $token ) {
